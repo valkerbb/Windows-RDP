@@ -1,0 +1,51 @@
+name: Windows RDP Setup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTH_KEY }}
+
+      - name: Configure Windows RDP
+        shell: pwsh
+        env:
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RDP_PASSWORD)) {
+            throw "Configure the RDP_PASSWORD repository secret first."
+          }
+
+          $securePassword = ConvertTo-SecureString $env:RDP_PASSWORD -AsPlainText -Force
+          Set-LocalUser -Name "runneradmin" -Password $securePassword
+
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 0
+          Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+          Get-NetFirewallRule -DisplayGroup 'Remote Desktop' |
+            Set-NetFirewallRule -RemoteAddress '100.64.0.0/10'
+
+          Set-Service -Name TermService -StartupType Automatic
+          Start-Service -Name TermService
+
+          $tailscaleIp = (tailscale ip -4).Trim()
+          if (-not $tailscaleIp) {
+            throw "Could not obtain the Tailscale IP address."
+          }
+
+          Write-Host "RDP address: $tailscaleIp"
+          Write-Host "RDP username: runneradmin"
+          Write-Host "Connect only while this GitHub Actions run is active."
+
+      - name: Keep session alive
+        shell: pwsh
+        run: Start-Sleep -Seconds 21000
